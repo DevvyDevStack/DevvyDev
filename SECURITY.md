@@ -19,7 +19,7 @@ Please do not report security vulnerabilities through public GitHub issues.
 ### 2. Email Security Report
 
 Send details of the vulnerability to:
-**Email**: devvydevstack@gmail.com
+**Email**: admin@thedevvydev.com
 
 Include the following information:
 - Type of issue (e.g., XSS, code injection, etc.)
@@ -117,7 +117,7 @@ This website respects user privacy:
 ## Contact
 
 For security-related questions or concerns:
-- **Email**: devvydevstack@gmail.com
+- **Email**: admin@thedevvydev.com
 - **GitHub**: Create a private security advisory
 
 We appreciate your help in keeping DevvyDev secure!
