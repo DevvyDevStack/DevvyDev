@@ -294,50 +294,180 @@ class DevvyDevSite {
   }
 
   /**
+   * True when the site is served from Netlify (custom domain or *.netlify.app).
+   */
+  isNetlifyHost() {
+    const host = window.location.hostname;
+    return (
+      host === 'thedevvydev.com' ||
+      host === 'www.thedevvydev.com' ||
+      host.endsWith('.netlify.app')
+    );
+  }
+
+  /**
+   * Contact field limits and allowed patterns (client-side; blocks junk/injection in submissions).
+   */
+  static CONTACT_LIMITS = {
+    name: { min: 2, max: 100 },
+    phone: { min: 10, max: 20 },
+    email: { max: 254 },
+    message: { min: 10, max: 5000 },
+  };
+
+  /**
+   * Patterns that must not appear in user text (XSS/phishing in notification emails).
+   */
+  static UNSAFE_INPUT_PATTERNS = [
+    /<script\b/i,
+    /javascript:/i,
+    /data:text\/html/i,
+    /on\w+\s*=/i,
+  ];
+
+  /**
+   * Strip control characters (including null bytes) sometimes used in bypass attempts.
+   */
+  stripControlChars(value) {
+    return value.replace(/[\0-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  }
+
+  containsUnsafeMarkup(value) {
+    return DevvyDevSite.UNSAFE_INPUT_PATTERNS.some((pattern) => pattern.test(value));
+  }
+
+  /**
+   * Normalize and validate contact fields before submit.
+   * Returns sanitized values or { rejected: true, reason }.
+   */
+  sanitizeContactValues(raw) {
+    const name = this.stripControlChars(raw.name).trim();
+    const phone = this.stripControlChars(raw.phone).trim();
+    const email = this.stripControlChars(raw.email).trim();
+    const message = this.stripControlChars(raw.message).trim();
+    const { name: n, phone: p, email: e, message: m } = DevvyDevSite.CONTACT_LIMITS;
+
+    if (
+      name.length < n.min ||
+      name.length > n.max ||
+      !/^[\p{L}\p{M}\s.'-]+$/u.test(name)
+    ) {
+      return { rejected: true, reason: 'Invalid name' };
+    }
+
+    if (!this.isValidPhone(phone) || phone.length > p.max) {
+      return { rejected: true, reason: 'Invalid phone' };
+    }
+
+    if (!this.isValidEmail(email) || email.length > e.max) {
+      return { rejected: true, reason: 'Invalid email' };
+    }
+
+    if (message.length < m.min || message.length > m.max) {
+      return { rejected: true, reason: 'Invalid message length' };
+    }
+
+    if (this.containsUnsafeMarkup(name) || this.containsUnsafeMarkup(message)) {
+      return { rejected: true, reason: 'Invalid characters in submission' };
+    }
+
+    return {
+      rejected: false,
+      values: { name, phone, email, message },
+    };
+  }
+
+  /**
+   * Returns trimmed contact field values or null if incomplete / spam.
+   * Bots that POST directly to Netlify can bypass this — pair with Netlify spam
+   * filtering or reCAPTCHA in the dashboard for full coverage.
+   */
+  getContactFormValues(form) {
+    const honeypot = form.querySelector('[name="bot-field"]')?.value?.trim();
+    if (honeypot) {
+      return { spam: true };
+    }
+
+    const name = form.querySelector('[name="name"]')?.value?.trim() ?? '';
+    const phone = form.querySelector('[name="phone"]')?.value?.trim() ?? '';
+    const email = form.querySelector('[name="email"]')?.value?.trim() ?? '';
+    const message = form.querySelector('[name="message"]')?.value?.trim() ?? '';
+
+    return { name, phone, email, message, spam: false };
+  }
+
+  /**
+   * POST form data to Netlify Forms. Required for SPAs: a native form POST is
+   * swallowed by the /* → /index.html rewrite and arrives as an empty submission.
+   */
+  async submitNetlifyForm(form) {
+    const values = this.getContactFormValues(form);
+
+    // Honeypot tripped — pretend success so bots don't adapt
+    if (values.spam) {
+      return;
+    }
+
+    const sanitized = this.sanitizeContactValues(values);
+    if (sanitized.rejected) {
+      throw new Error(sanitized.reason);
+    }
+
+    const { name, phone, email, message } = sanitized.values;
+
+    // Only send known fields — never forward extra DOM-injected or tampered inputs
+    const response = await fetch('/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        'form-name': 'contact',
+        name,
+        phone,
+        email,
+        message,
+      }).toString(),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Netlify form submission failed (${response.status})`);
+    }
+  }
+
+  /**
    * Handle form submission
    */
   async handleFormSubmit(e) {
+    e.preventDefault();
+
     const form = e.target;
     const submitButton = form.querySelector('button[type="submit"]');
-    
-    // Validate all fields
+
+    const values = this.getContactFormValues(form);
+    if (values.spam) {
+      this.showFormMessage('success', 'Thank you! Your message has been sent successfully.');
+      form.reset();
+      return;
+    }
+
     const isValid = this.validateForm(form);
-    
     if (!isValid) {
-      e.preventDefault();
       return;
     }
 
-    // For Netlify forms, let the default submission happen
-    // Netlify removes data-netlify attributes during processing, so we detect by hostname
-    const isNetlifyProduction = window.location.hostname === 'thedevvydev.com' || window.location.hostname.includes('netlify.app');
-    
-    if (isNetlifyProduction || form.hasAttribute('data-netlify')) {
-      // Show loading state briefly
-      this.setSubmitButtonState(submitButton, 'loading');
-      
-      // Let Netlify handle the submission (don't prevent default)
-      // The form will submit normally to Netlify
-      return;
-    }
-
-    console.log('Non-Netlify form - using simulation');
-    // Only prevent default for non-Netlify forms (local development)
-    e.preventDefault();
-    
-    // Show loading state
     this.setSubmitButtonState(submitButton, 'loading');
 
     try {
-      // Fallback to simulation for local development
-      await this.simulateFormSubmission(new FormData(form));
+      if (this.isNetlifyHost()) {
+        await this.submitNetlifyForm(form);
+      } else {
+        await this.simulateFormSubmission(new FormData(form));
+      }
+
       this.showFormMessage('success', 'Thank you! Your message has been sent successfully.');
       form.reset();
-      
     } catch (error) {
       this.showFormMessage('error', 'Sorry, there was an error sending your message. Please try again.');
       console.error('Form submission error:', error);
-      
     } finally {
       this.setSubmitButtonState(submitButton, 'default');
     }
@@ -347,7 +477,7 @@ class DevvyDevSite {
    * Validate entire form
    */
   validateForm(form) {
-    const inputs = form.querySelectorAll('input[required], textarea[required]');
+    const inputs = form.querySelectorAll('input:not([type="hidden"]), textarea');
     let isValid = true;
 
     inputs.forEach(input => {
@@ -368,29 +498,39 @@ class DevvyDevSite {
     let isValid = true;
     let errorMessage = '';
 
-    // Check if required field is empty
     if (input.hasAttribute('required') && !value) {
       isValid = false;
       errorMessage = 'This field is required.';
-    }
-    // Validate email
-    else if (type === 'email' && value && !this.isValidEmail(value)) {
+    } else if (type === 'email' && !this.isValidEmail(value)) {
       isValid = false;
       errorMessage = 'Please enter a valid email address.';
-    }
-    
-    // Validate phone number
-    else if (type === 'tel' && value && !this.isValidPhone(value)) {
+    } else if (type === 'tel' && value && !this.isValidPhone(value)) {
       isValid = false;
       errorMessage = 'Please enter a valid phone number.';
-    }
-    // Validate minimum length
-    else if (input.hasAttribute('minlength')) {
-      const minLength = parseInt(input.getAttribute('minlength'));
+    } else if (input.hasAttribute('minlength')) {
+      const minLength = parseInt(input.getAttribute('minlength'), 10);
       if (value.length < minLength) {
         isValid = false;
         errorMessage = `Minimum ${minLength} characters required.`;
       }
+    }
+
+    if (isValid && input.hasAttribute('maxlength')) {
+      const maxLength = parseInt(input.getAttribute('maxlength'), 10);
+      if (value.length > maxLength) {
+        isValid = false;
+        errorMessage = `Maximum ${maxLength} characters allowed.`;
+      }
+    }
+
+    if (isValid && input.name === 'name' && value && !/^[\p{L}\p{M}\s.'-]+$/u.test(value)) {
+      isValid = false;
+      errorMessage = 'Name contains invalid characters.';
+    }
+
+    if (isValid && input.name === 'message' && value && this.containsUnsafeMarkup(value)) {
+      isValid = false;
+      errorMessage = 'Message contains invalid content.';
     }
 
     this.toggleFieldError(input, isValid, errorMessage);
@@ -429,7 +569,9 @@ class DevvyDevSite {
       }
     } else {
       input.classList.add('form__input--error');
-      if (!existingError) {
+      if (existingError) {
+        existingError.textContent = errorMessage;
+      } else {
         const errorElement = document.createElement('span');
         errorElement.className = 'form__error';
         errorElement.textContent = errorMessage;

@@ -457,22 +457,22 @@
                         
                         <div class="form__group">
                             <label for="name" class="form__label">Name</label>
-                            <input type="text" id="name" name="name" class="form__input" required>
+                            <input type="text" id="name" name="name" class="form__input" required minlength="2" maxlength="100" autocomplete="name">
                         </div>
                         
                         <div class="form__group">
                             <label for="phone" class="form__label">Phone Number</label>
-                            <input type="tel" id="phone" name="phone" class="form__input" placeholder="+1 (555) 123-4567" required>
+                            <input type="tel" id="phone" name="phone" class="form__input" placeholder="+1 (555) 123-4567" required maxlength="20" autocomplete="tel">
                         </div>
                         
                         <div class="form__group">
-                            <label for="email" class="form__label">Email (optional)</label>
-                            <input type="email" id="email" name="email" class="form__input">
+                            <label for="email" class="form__label">Email</label>
+                            <input type="email" id="email" name="email" class="form__input" required maxlength="254" autocomplete="email">
                         </div>
                         
                         <div class="form__group">
                             <label for="message" class="form__label">Message</label>
-                            <textarea id="message" name="message" class="form__textarea" rows="6" required></textarea>
+                            <textarea id="message" name="message" class="form__textarea" rows="6" required minlength="10" maxlength="5000"></textarea>
                         </div>
                         
                         <button type="submit" class="btn btn--primary btn--full">
@@ -534,8 +534,10 @@
     <!-- Scripts -->
     <script src="scripts/main.js"></script>
     
-    <!-- Hidden form for Netlify to detect form structure -->
+    <!-- Hidden form for Netlify build-time form detection (must match visible form fields) -->
     <form name="contact" netlify netlify-honeypot="bot-field" hidden>
+        <input type="hidden" name="form-name" value="contact" />
+        <input type="text" name="bot-field" />
         <input type="text" name="name" />
         <input type="tel" name="phone" />
         <input type="email" name="email" />
